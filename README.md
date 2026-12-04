@@ -22,7 +22,9 @@ The other demos reserve 8 GB of device memory (`device-memory`); `gh-pr-code-rev
 
 ## 1. Prerequisites
 
-### Java 25
+Java 25 and your GPU's driver: NVIDIA (CUDA, with the CUDA toolkit for its NVRTC compiler), any OpenCL GPU,
+or Apple silicon (Metal). Nothing else to install: no TornadoVM SDK, no `TORNADOVM_HOME`, and no local
+build of quarkus-langchain4j. Maven fetches everything below.
 
 ```bash
 sdk install java 25.0.2-open
@@ -30,58 +32,47 @@ sdk use     java 25.0.2-open
 java -version   # openjdk 25 ...
 ```
 
-### TornadoVM 8.2.0
-
-```bash
-sdk install tornadovm 8.2.0-jdk22plus-cuda   # or 8.2.0-jdk22plus-opencl
-sdk use     tornadovm 8.2.0-jdk22plus-cuda
-echo "$TORNADOVM_HOME"   # must be set; SDKMAN sets it automatically
-tornado --devices
-```
-
-JitLLM is published in two lines, each paired with the TornadoVM SDK for the same JDK line. These demos
-build on JDK 25, so they use the `jdk22plus` line of both.
-
-> **`sdk use` vs `sdk default`:** `$TORNADOVM_HOME/tornado-argfile` hardcodes paths under
-> `.../tornadovm/current/`, i.e. the SDKMAN *default* install — so `sdk use` alone can leave the
-> demos running on a different TornadoVM (or backend) than `$TORNADOVM_HOME` names. The run scripts
-> avoid this by expanding `tornado-argfile.template` via [`scripts/tornado-args.sh`](scripts/tornado-args.sh);
-> pass the same argfile to the build (see below) or use `sdk default`.
-
-### quarkus-langchain4j with the `jitllm` provider (local build)
-
-The demos build against quarkus-langchain4j `main`, which is on the same Quarkus version as these demos.
-Build it and install it as `999-SNAPSHOT`:
-
-```bash
-git clone https://github.com/quarkiverse/quarkus-langchain4j.git
-cd quarkus-langchain4j
-mvn install -DskipTests -pl model-providers/jitllm/deployment -am
-```
-
-Once a quarkus-langchain4j release on the same Quarkus version is published, set
-`<quarkus-langchain4j.version>` in the root [`pom.xml`](pom.xml) to it and skip this step.
-
 ### Versions
 
 | Component | Version | Source |
 |---|---|---|
 | Quarkus | 4.0.0 | Maven Central |
-| quarkus-langchain4j (`jitllm` provider) | 999-SNAPSHOT | local build of `main` |
+| quarkus-langchain4j (`jitllm` provider) | 2.0.0 | Maven Central |
 | `io.github.beehive-lab:jitllm` | 3.1.0-jdk22plus | Maven Central |
-| TornadoVM | 8.2.0-jdk22plus (CUDA or OpenCL) | SDKMAN |
+| TornadoVM (`tornado-runtime`, CUDA, OpenCL and Metal drivers, cuBLAS, cuDNN, MLX) | 8.2.0-jdk22plus | Maven Central |
 
-All are pinned in the root [`pom.xml`](pom.xml). `jitllm` is pinned there explicitly: the extension picks
-its JitLLM line through a JDK profile in its own parent, which is not reliable to inherit. A locally installed
-jar that reuses one of these coordinates (e.g. a `jitllm` built from JitLLM `main`) shadows the published
-one and surfaces as a runtime `NoSuchMethodError` / `ClassNotFoundException`, not a build failure.
+All are pinned in the root [`pom.xml`](pom.xml). TornadoVM is a dependency of every demo: jitllm declares
+it `provided`, so the application adds it. Its drivers reach the GPU through the vendor's own library
+with Java's foreign-function API, which is why no SDK is needed. These demos build on JDK 25, so they use
+the `jdk22plus` line of jitllm and TornadoVM.
+
+`jitllm` is pinned explicitly: the extension picks its JitLLM line through a JDK profile in its own parent,
+which is not reliable to inherit. A locally installed jar that reuses one of these coordinates (e.g. a
+`jitllm` built from JitLLM `main`) shadows the published one and surfaces as a runtime `NoSuchMethodError`
+/ `ClassNotFoundException`, not a build failure.
+
+### Choosing the GPU backend
+
+All three TornadoVM drivers are in each demo, and the run scripts pick the backend through
+[`scripts/jvm-args.sh`](scripts/jvm-args.sh): Metal on macOS; CUDA where NVIDIA's driver and the CUDA
+toolkit's NVRTC are installed; otherwise OpenCL. To choose one, set `JITLLM_BACKEND`:
+
+```bash
+JITLLM_BACKEND=opencl scripts/run-tool-demo-ls.sh
+```
+
+TornadoVM runs the backend ranked first and does not fall back from it, so that backend must work on the
+machine. Without a ranking it puts OpenCL first, which on a Mac is Apple's deprecated OpenCL; that is why
+the scripts pass `-Dtornado.<backend>.priority`. `quarkus:dev` gets the same ranking from the root
+`pom.xml`: Metal on macOS, CUDA where NVIDIA's driver is loaded, otherwise OpenCL
+(`-Dtornadovm.backend.priority=...` overrides it).
 
 ## 2. Build all demos
 
 From the repo root:
 
 ```bash
-./mvnw clean install -Dtornado.argfile="$(scripts/tornado-args.sh)"
+./mvnw clean install
 ```
 
 This produces a runnable `target/quarkus-app/quarkus-run.jar` inside each `demos/<demo>/` directory.
@@ -93,7 +84,14 @@ This produces a runnable `target/quarkus-app/quarkus-run.jar` inside each `demos
 
 ## 3. Run a demo
 
-Two equivalent options for every demo: the helper script under `scripts/`, or `java @tornado-argfile ... -jar ...` directly.
+Two equivalent options for every demo: the helper script under `scripts/`, or `java "@$(scripts/jvm-args.sh)" ... -jar ...`
+directly. The argfile holds the three JVM options the demos need (see [Choosing the GPU backend](#choosing-the-gpu-backend)):
+
+```bash
+--enable-native-access=ALL-UNNAMED
+--add-modules jdk.incubator.vector
+-Dtornado.metal.priority=3 ...   # or cuda first, per platform
+```
 
 ### chat-summarization (blocking)
 
@@ -104,8 +102,7 @@ scripts/run-chat-summarization.sh
 With batched prefill-decode (runtime properties, no rebuild needed):
 
 ```bash
-java "@$(scripts/tornado-args.sh)" \
-    --add-modules jdk.incubator.vector \
+java "@$(scripts/jvm-args.sh)" \
     -Dquarkus.langchain4j.jitllm.chat-model.prefill-decode=true \
     -Dquarkus.langchain4j.jitllm.chat-model.prefill-batch-size=32 \
     -jar demos/chat-summarization/target/quarkus-app/quarkus-run.jar
@@ -160,7 +157,7 @@ Each module can also be run via `quarkus:dev`, which is handy when iterating on 
 
 ```bash
 cd demos/tool-demo-ls
-../../mvnw quarkus:dev -Dtornado.argfile="$(../../scripts/tornado-args.sh)" -Dquarkus.args="Show me what is inside /tmp"
+../../mvnw quarkus:dev -Dquarkus.args="Show me what is inside /tmp"
 ```
 
 ## 5. Tuning
@@ -196,9 +193,16 @@ The two summarization demos use no tools and run well on Llama 3.2 1B F16.
 
 ## 6. Tested with
 
-CUDA backend, RTX 5090 Laptop GPU (24 GB): JDK 25.0.2, TornadoVM 8.2.0-jdk22plus-cuda, JitLLM
-3.1.0-jdk22plus, quarkus-langchain4j `main` with the JitLLM 3.1.0 bump
-([quarkiverse/quarkus-langchain4j#3296](https://github.com/quarkiverse/quarkus-langchain4j/pull/3296)),
-Quarkus 4.0.0. `chat-summarization`, `streaming-summarization`, `tool-demo-ls`, `java-coder-demo` and
-`java-coder-iterative` with the committed configuration; `gh-pr-code-reviewer` with
-`-Dquarkus.langchain4j.jitllm.chat-model.reasoning-effort=low`, on a 2-file pull request.
+No TornadoVM SDK, `TORNADOVM_HOME` unset, everything from Maven Central (built from an empty local Maven
+repository): JDK 25.0.2, Quarkus 4.0.0, quarkus-langchain4j 2.0.0, JitLLM 3.1.0-jdk22plus, TornadoVM
+8.2.0-jdk22plus.
+
+- Apple silicon, Metal: `chat-summarization`, `streaming-summarization`, `tool-demo-ls`, `java-coder-demo`
+  and `java-coder-iterative` through their run scripts, and `tool-demo-ls` in `quarkus:dev`.
+- RTX 5080 Laptop GPU (16 GB), Ubuntu, NVIDIA driver 580, CUDA 13: the same five demos on CUDA (cuBLAS
+  used for prefill), `chat-summarization` and `tool-demo-ls` on OpenCL (`JITLLM_BACKEND=opencl`), and
+  `tool-demo-ls` in `quarkus:dev` (CUDA).
+
+`gh-pr-code-reviewer` needs a 24 GB GPU and was not run in this setup; it was last tested on an RTX 5090
+Laptop GPU (24 GB) with a TornadoVM 8.2.0 SDK, with
+`-Dquarkus.langchain4j.jitllm.chat-model.reasoning-effort=low` on a 2-file pull request.

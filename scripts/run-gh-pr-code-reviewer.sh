@@ -8,10 +8,9 @@ if [[ $# -lt 1 ]]; then
     echo "Usage: $0 <github-pull-request-url> [--max-diff-chars N]" >&2
     exit 2
 fi
-ARGFILE="$("$(dirname "$0")/tornado-args.sh")"
+ARGFILE="$("$(dirname "$0")/jvm-args.sh")"
 CMD=(java
     "@$ARGFILE"
-    --add-modules jdk.incubator.vector
     -Djitllm.EnableTimingForTornadoVMInit=true
     -jar demos/gh-pr-code-reviewer/target/quarkus-app/quarkus-run.jar
     "$@")
