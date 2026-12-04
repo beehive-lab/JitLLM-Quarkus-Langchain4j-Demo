@@ -13,8 +13,8 @@ The AI service is given a `listDirectory` tool and must call it to answer questi
 
 ## Prerequisites and build
 
-See the [root README](../../README.md): JDK 25, TornadoVM 7.0.1-jdk22plus, the local build of the
-quarkus-langchain4j `jitllm` provider, then build all demos from the repo root.
+See the [root README](../../README.md): JDK 25 and your GPU's driver (no TornadoVM SDK; everything else comes
+from Maven Central), then build all demos from the repo root.
 
 ## Configuration
 
@@ -45,8 +45,7 @@ scripts/run-tool-demo-ls.sh "Show me what is inside /tmp"
 or directly:
 
 ```bash
-java "@$(scripts/tornado-args.sh)" \
-    --add-modules jdk.incubator.vector \
+java "@$(scripts/jvm-args.sh)" \
     -jar demos/tool-demo-ls/target/quarkus-app/quarkus-run.jar \
     "Show me what is inside /tmp"
 ```
@@ -56,8 +55,7 @@ The prompt is passed as command-line arguments after the jar. Without arguments 
 ### With batched prefill-decode
 
 ```bash
-java "@$(scripts/tornado-args.sh)" \
-    --add-modules jdk.incubator.vector \
+java "@$(scripts/jvm-args.sh)" \
     -Dquarkus.langchain4j.jitllm.chat-model.prefill-decode=true \
     -Dquarkus.langchain4j.jitllm.chat-model.prefill-batch-size=32 \
     -jar demos/tool-demo-ls/target/quarkus-app/quarkus-run.jar \

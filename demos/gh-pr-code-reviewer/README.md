@@ -31,8 +31,8 @@ sample.
 
 ## Prerequisites
 
-- The setup in the [root README](../../README.md): JDK 25, TornadoVM 7.0.1-jdk22plus, the local build of
-  the quarkus-langchain4j `jitllm` provider.
+- The setup in the [root README](../../README.md): JDK 25 and your GPU's driver (no TornadoVM SDK; everything
+  else comes from Maven Central).
 - A GPU with 24 GB. The model file is 16 GB; the demo reserves 22 GB of device memory
   (`device-memory`). A review of a 46-file pull request peaked at 19.9 GB.
 - The model, `unsloth/Qwen3.8-27B-GGUF` / `Qwen3.8-27B-Q4_0.gguf`, is downloaded on first launch to

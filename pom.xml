@@ -13,16 +13,23 @@
         <maven.compiler.source>25</maven.compiler.source>
         <maven.compiler.target>25</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <quarkus.version>3.33.3.1</quarkus.version>
-        <!-- The jitllm provider (quarkiverse/quarkus-langchain4j#2888) is not released yet: build
-             that PR's branch and install it as 999-SNAPSHOT (see README). Switch to the first
-             quarkus-langchain4j release that contains it once published. -->
-        <quarkus-langchain4j.version>999-SNAPSHOT</quarkus-langchain4j.version>
+        <quarkus.version>4.0.0</quarkus.version>
+        <!-- The quarkus-langchain4j release with the jitllm provider, on the same Quarkus version. -->
+        <quarkus-langchain4j.version>2.0.0</quarkus-langchain4j.version>
         <!-- JitLLM engine. Pinned explicitly to the JDK 22+ line (these demos build on JDK 25): the
              extension selects its JitLLM line through a JDK profile in its own parent, which is
-             not reliable to inherit here. Needs a TornadoVM 7.0.1-jdk22plus-<backend> SDK. -->
-        <jitllm.version>1.0.2-jdk22plus</jitllm.version>
-        <tornado.argfile>${env.TORNADOVM_HOME}/tornado-argfile</tornado.argfile>
+             not reliable to inherit here. -->
+        <jitllm.version>3.1.0-jdk22plus</jitllm.version>
+        <!-- TornadoVM, from Maven Central: no TornadoVM SDK and no TORNADOVM_HOME. Its drivers reach
+             the GPU through the vendor's own library (libcuda/NVRTC, libOpenCL, Metal), so these jars
+             are all of it. Same JDK line as jitllm.version, and the release jitllm 3.1.0 is built on. -->
+        <tornadovm.version>8.2.0-jdk22plus</tornadovm.version>
+        <!-- quarkus:dev only (run scripts use scripts/jvm-args.sh): the backend TornadoVM ranks first,
+             which must work on the machine (TornadoVM does not fall back from it). OpenCL by default;
+             the nvidia profile puts CUDA first where NVIDIA's driver is loaded, and the macos profile
+             Metal (TornadoVM's own default, OpenCL, is Apple's deprecated OpenCL there). Override with
+             -Dtornadovm.backend.priority=... -->
+        <tornadovm.backend.priority>-Dtornado.opencl.priority=3 -Dtornado.cuda.priority=2 -Dtornado.metal.priority=1</tornadovm.backend.priority>
     </properties>
 
     <modules>
@@ -50,6 +57,49 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
+
+    <!-- TornadoVM for every demo. jitllm declares TornadoVM provided (it is not bundled), so the
+         application adds it: the runtime, the CUDA, OpenCL and Metal drivers, and the vendor-library
+         bindings jitllm's batched prefill uses where installed (cuBLAS and cuDNN on NVIDIA, MLX on Apple
+         silicon). Which backend runs is chosen at start-up (scripts/jvm-args.sh); the others find no
+         device and stay idle. -->
+    <dependencies>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-runtime</artifactId>
+            <version>${tornadovm.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-drivers-cuda</artifactId>
+            <version>${tornadovm.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-drivers-opencl</artifactId>
+            <version>${tornadovm.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-drivers-metal</artifactId>
+            <version>${tornadovm.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-cublas</artifactId>
+            <version>${tornadovm.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-cudnn</artifactId>
+            <version>${tornadovm.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.beehive-lab</groupId>
+            <artifactId>tornado-mlx</artifactId>
+            <version>${tornadovm.version}</version>
+        </dependency>
+    </dependencies>
 
     <build>
         <pluginManagement>
@@ -79,12 +129,41 @@
                     </executions>
                     <configuration>
                         <jvmArgs>
-                            @${tornado.argfile}
+                            --enable-native-access=ALL-UNNAMED
                             --add-modules jdk.incubator.vector
+                            ${tornadovm.backend.priority}
                         </jvmArgs>
                     </configuration>
                 </plugin>
             </plugins>
         </pluginManagement>
     </build>
+
+    <profiles>
+        <!-- NVIDIA's driver loaded (Linux): CUDA first. CUDA also needs the CUDA toolkit's NVRTC. -->
+        <profile>
+            <id>nvidia</id>
+            <activation>
+                <file>
+                    <exists>/proc/driver/nvidia/version</exists>
+                </file>
+            </activation>
+            <properties>
+                <tornadovm.backend.priority>-Dtornado.cuda.priority=3 -Dtornado.opencl.priority=2 -Dtornado.metal.priority=1</tornadovm.backend.priority>
+            </properties>
+        </profile>
+        <!-- On macOS, Metal first: Apple's OpenCL is deprecated, and jitllm refuses its default FP16
+             key/value cache there. -->
+        <profile>
+            <id>macos</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                </os>
+            </activation>
+            <properties>
+                <tornadovm.backend.priority>-Dtornado.metal.priority=3 -Dtornado.cuda.priority=2 -Dtornado.opencl.priority=1</tornadovm.backend.priority>
+            </properties>
+        </profile>
+    </profiles>
 </project>
